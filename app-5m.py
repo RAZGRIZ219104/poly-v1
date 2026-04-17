@@ -56,6 +56,7 @@ POLY_EVENT_SLUG_PREFIX = "btc-updown-5m"
 
 TRADE_SIZE = float(os.getenv("TRADE_SIZE", "10"))  # shares per click
 PORT = int(os.getenv("PORT", "8898"))
+MARKET_ORDER = os.getenv("MARKET_ORDER", "true").strip().lower() == "true"  # false = limit @ 99¢/1¢
 
 # Auto-sell triggers (in cents, i.e. 10 = $0.10)
 STOP_LOSS_CENTS = float(os.getenv("STOP_LOSS_CENTS", "30"))  # sell if price drops this much below bought
@@ -574,7 +575,8 @@ async def lifespan(app: FastAPI):
     _balance_task = asyncio.create_task(balance_loop())
     _rotation_task = asyncio.create_task(window_rotation_loop())
     _heartbeat_task = asyncio.create_task(heartbeat_loop())
-    log.info("Started WS + balance + rotation + heartbeat loops")
+    order_mode = "MARKET" if MARKET_ORDER else "LIMIT @ 99¢/1¢"
+    log.info("Started WS + balance + rotation + heartbeat loops | Order mode: %s", order_mode)
     yield
     for t in [_ws_task, _balance_task, _rotation_task, _heartbeat_task]:
         if t:
@@ -661,7 +663,7 @@ def _record_trade(side: str, price: float, size: float, result: PolyOrderResult)
 
 @app.post("/buy_up")
 async def buy_up(request: Request):
-    """Buy YES token at market price."""
+    """Buy YES token (market or limit @ $0.99)."""
     body = await request.json() if request.headers.get("content-type") == "application/json" else {}
     size = float(body.get("size", TRADE_SIZE))
     price = state.yes_ask  # for display/logging only
@@ -669,13 +671,23 @@ async def buy_up(request: Request):
         return JSONResponse({"error": "Trader not initialized"}, status_code=500)
 
     loop = asyncio.get_running_loop()
-    result = await loop.run_in_executor(
-        None, lambda: trader.buy_market(
-            state.yes_token, size,
-            tick_size=state.tick_size, neg_risk=state.neg_risk,
+    if MARKET_ORDER:
+        result = await loop.run_in_executor(
+            None, lambda: trader.buy_market(
+                state.yes_token, size,
+                tick_size=state.tick_size, neg_risk=state.neg_risk,
+            )
         )
-    )
-    log.info("BUY UP (market): ref_ask=$%.4f size=%.2f -> %s", price or 0, size, result)
+        log.info("BUY UP (market): ref_ask=$%.4f size=%.2f -> %s", price or 0, size, result)
+    else:
+        # Limit order at $0.99 — guaranteed fill at current ask
+        result = await loop.run_in_executor(
+            None, lambda: trader.buy_limit(
+                state.yes_token, 0.99, size,
+                tick_size=state.tick_size, neg_risk=state.neg_risk,
+            )
+        )
+        log.info("BUY UP (limit@$0.99): ref_ask=$%.4f size=%.2f -> %s", price or 0, size, result)
     _record_trade("BUY UP", price or 0, size, result)
     if result.success:
         state.yes_bought_price = price
@@ -691,7 +703,7 @@ async def buy_up(request: Request):
 
 @app.post("/buy_down")
 async def buy_down(request: Request):
-    """Buy NO token at market price."""
+    """Buy NO token (market or limit @ $0.99)."""
     body = await request.json() if request.headers.get("content-type") == "application/json" else {}
     size = float(body.get("size", TRADE_SIZE))
     price = state.no_ask  # for display/logging only
@@ -699,13 +711,23 @@ async def buy_down(request: Request):
         return JSONResponse({"error": "Trader not initialized"}, status_code=500)
 
     loop = asyncio.get_running_loop()
-    result = await loop.run_in_executor(
-        None, lambda: trader.buy_market(
-            state.no_token, size,
-            tick_size=state.tick_size, neg_risk=state.neg_risk,
+    if MARKET_ORDER:
+        result = await loop.run_in_executor(
+            None, lambda: trader.buy_market(
+                state.no_token, size,
+                tick_size=state.tick_size, neg_risk=state.neg_risk,
+            )
         )
-    )
-    log.info("BUY DOWN (market): ref_ask=$%.4f size=%.2f -> %s", price or 0, size, result)
+        log.info("BUY DOWN (market): ref_ask=$%.4f size=%.2f -> %s", price or 0, size, result)
+    else:
+        # Limit order at $0.99 — guaranteed fill at current ask
+        result = await loop.run_in_executor(
+            None, lambda: trader.buy_limit(
+                state.no_token, 0.99, size,
+                tick_size=state.tick_size, neg_risk=state.neg_risk,
+            )
+        )
+        log.info("BUY DOWN (limit@$0.99): ref_ask=$%.4f size=%.2f -> %s", price or 0, size, result)
     _record_trade("BUY DOWN", price or 0, size, result)
     if result.success:
         state.no_bought_price = price
@@ -721,7 +743,7 @@ async def buy_down(request: Request):
 
 @app.post("/sell_all")
 async def sell_all():
-    """Sell all held YES and NO tokens at best bid."""
+    """Sell all held YES and NO tokens (market or limit @ $0.01)."""
     if not trader:
         return JSONResponse({"error": "Trader not initialized"}, status_code=500)
 
@@ -735,13 +757,23 @@ async def sell_all():
     if state.yes_balance and state.yes_balance > 0.01:
         sell_size = state.yes_balance
         sell_price = state.yes_bid
-        result = await loop.run_in_executor(
-            None, lambda: trader.sell_market(
-                state.yes_token, sell_size,
-                tick_size=state.tick_size, neg_risk=state.neg_risk,
+        if MARKET_ORDER:
+            result = await loop.run_in_executor(
+                None, lambda: trader.sell_market(
+                    state.yes_token, sell_size,
+                    tick_size=state.tick_size, neg_risk=state.neg_risk,
+                )
             )
-        )
-        log.info("SELL YES (market): ref_bid=$%.4f size=%.2f -> %s", sell_price or 0, sell_size, result)
+            log.info("SELL YES (market): ref_bid=$%.4f size=%.2f -> %s", sell_price or 0, sell_size, result)
+        else:
+            # Limit order at $0.01 — guaranteed fill at current bid
+            result = await loop.run_in_executor(
+                None, lambda: trader.sell_limit(
+                    state.yes_token, 0.01, sell_size,
+                    tick_size=state.tick_size, neg_risk=state.neg_risk,
+                )
+            )
+            log.info("SELL YES (limit@$0.01): ref_bid=$%.4f size=%.2f -> %s", sell_price or 0, sell_size, result)
         _record_trade("SELL YES", sell_price or 0, sell_size, result)
         results.append({"side": "YES", "success": result.success, "size": sell_size, "price": sell_price, "error": result.error})
         if result.success:
@@ -751,13 +783,23 @@ async def sell_all():
     if state.no_balance and state.no_balance > 0.01:
         sell_size = state.no_balance
         sell_price = state.no_bid
-        result = await loop.run_in_executor(
-            None, lambda: trader.sell_market(
-                state.no_token, sell_size,
-                tick_size=state.tick_size, neg_risk=state.neg_risk,
+        if MARKET_ORDER:
+            result = await loop.run_in_executor(
+                None, lambda: trader.sell_market(
+                    state.no_token, sell_size,
+                    tick_size=state.tick_size, neg_risk=state.neg_risk,
+                )
             )
-        )
-        log.info("SELL NO (market): ref_bid=$%.4f size=%.2f -> %s", sell_price or 0, sell_size, result)
+            log.info("SELL NO (market): ref_bid=$%.4f size=%.2f -> %s", sell_price or 0, sell_size, result)
+        else:
+            # Limit order at $0.01 — guaranteed fill at current bid
+            result = await loop.run_in_executor(
+                None, lambda: trader.sell_limit(
+                    state.no_token, 0.01, sell_size,
+                    tick_size=state.tick_size, neg_risk=state.neg_risk,
+                )
+            )
+            log.info("SELL NO (limit@$0.01): ref_bid=$%.4f size=%.2f -> %s", sell_price or 0, sell_size, result)
         _record_trade("SELL NO", sell_price or 0, sell_size, result)
         results.append({"side": "NO", "success": result.success, "size": sell_size, "price": sell_price, "error": result.error})
         if result.success:
