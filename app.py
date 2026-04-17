@@ -485,7 +485,6 @@ async def _execute_auto_sell(side: str, reason: str):
                 err = (result.error or "").lower()
                 if "500" in err or "cannot" in err or "execute" in err:
                     log.warning("%s: retryable error on attempt %d: %s", label, attempt, result.error)
-                    await asyncio.sleep(1)
                     continue
                 break  # non-retryable error
             asyncio.create_task(_refresh_balances())
@@ -513,7 +512,6 @@ async def _execute_auto_sell(side: str, reason: str):
                 err = (result.error or "").lower()
                 if "500" in err or "cannot" in err or "execute" in err:
                     log.warning("%s: retryable error on attempt %d: %s", label, attempt, result.error)
-                    await asyncio.sleep(1)
                     continue
                 break  # non-retryable error
             asyncio.create_task(_refresh_balances())

@@ -58,7 +58,7 @@ TRADE_SIZE = float(os.getenv("TRADE_SIZE", "10"))  # shares per click
 PORT = int(os.getenv("PORT", "8898"))
 
 # Auto-sell triggers (in cents, i.e. 10 = $0.10)
-STOP_LOSS_CENTS = float(os.getenv("STOP_LOSS_CENTS", "10"))  # sell if price drops this much below bought
+STOP_LOSS_CENTS = float(os.getenv("STOP_LOSS_CENTS", "30"))  # sell if price drops this much below bought
 TAKE_PROFIT_CENTS = float(os.getenv("TAKE_PROFIT_CENTS", "15"))  # sell if price rises this much above bought
 TAKE_PROFIT_CEIL = float(os.getenv("TAKE_PROFIT_CEIL", "95"))  # always sell if price hits this
 MANUAL = os.getenv("MANUAL", "false").strip().lower() == "true"  # if true, skip take-profit auto-sell
@@ -486,7 +486,6 @@ async def _execute_auto_sell(side: str, reason: str):
                 err = (result.error or "").lower()
                 if "500" in err or "cannot" in err or "execute" in err:
                     log.warning("%s: retryable error on attempt %d: %s", label, attempt, result.error)
-                    await asyncio.sleep(1)
                     continue
                 break  # non-retryable error
             asyncio.create_task(_refresh_balances())
@@ -514,7 +513,6 @@ async def _execute_auto_sell(side: str, reason: str):
                 err = (result.error or "").lower()
                 if "500" in err or "cannot" in err or "execute" in err:
                     log.warning("%s: retryable error on attempt %d: %s", label, attempt, result.error)
-                    await asyncio.sleep(1)
                     continue
                 break  # non-retryable error
             asyncio.create_task(_refresh_balances())
@@ -955,7 +953,7 @@ HTML_PAGE = """<!DOCTYPE html>
   <div class="size-row">
     <label>Size:</label>
     <input type="number" id="tradeSize" value="" step="1" min="1">
-    <label>shares</label>
+    <label>$</label>
   </div>
   <div class="btn-row">
     <button class="btn btn-up" id="btnUp" onclick="buyUp()">BUY UP &#9650;</button>
