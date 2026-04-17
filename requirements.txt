@@ -1,0 +1,6 @@
+fastapi>=0.110
+uvicorn>=0.29
+aiohttp>=3.9
+websockets>=12.0
+python-dotenv>=1.0
+py-clob-client>=0.34
